@@ -3,6 +3,7 @@ import tempfile
 import json
 from decimal import Decimal
 
+from agents.chat_agent import ChatAgent
 from agents.llm import OllamaConnectionError
 from graph.workflow import build_workflow
 
@@ -476,6 +477,45 @@ def render_report(
         mime="text/markdown",
     )
 
+
+def invalidate_analysis() -> None:
+    """Discard results and their dependent, session-only chat history."""
+    st.session_state.pop("analysis_result", None)
+    st.session_state["chat_messages"] = []
+    st.session_state.results_unlocked = False
+
+
+def render_savings_scenario(scenario: dict) -> None:
+    """Render a compact before/after card saved with an assistant chat message."""
+    before = scenario["before"]
+    after = scenario["after"]
+    additional = Decimal(str(scenario["additional_monthly_savings"]))
+
+    with st.container(border=True):
+        st.markdown(f"#### Temporary scenario: save ₹{additional:,.2f} more each month")
+        before_col, after_col = st.columns(2)
+        with before_col:
+            st.caption("Current plan")
+            st.metric("Monthly surplus", f"₹{Decimal(str(before['monthly_surplus'])):,.2f}")
+            st.metric("Savings rate", f"{Decimal(str(before['savings_rate'])):.2f}%")
+        with after_col:
+            st.caption("Temporary projection")
+            st.metric("Monthly surplus", f"₹{Decimal(str(after['monthly_surplus'])):,.2f}")
+            st.metric("Savings rate", f"{Decimal(str(after['savings_rate'])):.2f}%")
+
+        impacts = scenario.get("goal_impacts", [])
+        if impacts:
+            st.caption("Goal impact")
+            for impact in impacts:
+                status = "feasible" if impact["is_feasible"] else "not yet feasible"
+                st.markdown(
+                    f"- **{impact['goal_name']}** — {status}; projected completion: "
+                    f"{impact['previous_completion_date']} → {impact['scenario_completion_date']}; "
+                    f"monthly funding gap: ₹{Decimal(str(impact['previous_funding_gap'])):,.2f} → "
+                    f"₹{Decimal(str(impact['scenario_funding_gap'])):,.2f}"
+                )
+        st.caption(scenario["assumption"])
+
 # ─────────────────────────────────────────────────────────
 # Page layout
 # ─────────────────────────────────────────────────────────
@@ -488,6 +528,8 @@ if "results_unlocked" not in st.session_state:
     st.session_state.results_unlocked = False
 if "run_analysis" not in st.session_state:
     st.session_state.run_analysis = False
+if "chat_messages" not in st.session_state:
+    st.session_state.chat_messages = []
 
 st.title("AI Financial Planning Assistant")
 
@@ -530,12 +572,22 @@ with st.sidebar:
     if "nav_page" not in st.session_state:
         st.session_state.nav_page = "Input"
 
+    analysis_available = bool(st.session_state.get("analysis_result"))
+    analysis_in_progress = st.session_state.run_analysis
+    if analysis_available:
+        page_options = ["Input", "Results", "Plan Chat"]
+    elif analysis_in_progress:
+        page_options = ["Input", "Results"]
+    else:
+        page_options = ["Input"]
+    if st.session_state.nav_page not in page_options:
+        st.session_state.nav_page = "Input"
+
     st.radio(
         "Switch view",
-        options=["Input", "Results"],
+        options=page_options,
         key="nav_page",
-        disabled=not st.session_state.results_unlocked,
-        help="Enabled after you click Analyze once.",
+        help="Results and Plan Chat unlock after a completed analysis.",
     )
 
 current_page = st.session_state.nav_page
@@ -556,7 +608,7 @@ if current_page == "Input":
         uploaded_file_key = (uploaded_file.name, uploaded_file.size)
         if st.session_state.get("uploaded_file_key") != uploaded_file_key:
             st.session_state.uploaded_file_key = uploaded_file_key
-            st.session_state.pop("analysis_result", None)
+            invalidate_analysis()
         st.session_state.uploaded_file_bytes = uploaded_file.getvalue()
         st.session_state.uploaded_file_name = uploaded_file.name
 
@@ -653,7 +705,7 @@ if current_page == "Input":
             )
 
             st.session_state.debts.append(new_debt)
-            st.session_state.pop("analysis_result", None)
+            invalidate_analysis()
             for field_key in (
                 "new_debt_loan_name",
                 "new_debt_outstanding_principal",
@@ -686,12 +738,12 @@ if current_page == "Input":
                 with col_btn:
                     if st.button("Delete", key=f"del_debt_{idx}"):
                         st.session_state.debts.pop(idx)
-                        st.session_state.pop("analysis_result", None)
+                        invalidate_analysis()
                         st.rerun()
 
             if st.button("Clear All Debts"):
                 st.session_state.debts = []
-                st.session_state.pop("analysis_result", None)
+                invalidate_analysis()
                 st.rerun()
 
     # ── Optional Goal Information (Main Page) ─────────────────
@@ -778,7 +830,7 @@ if current_page == "Input":
             )
 
             st.session_state.goals.append(new_goal)
-            st.session_state.pop("analysis_result", None)
+            invalidate_analysis()
             for field_key in (
                 "new_goal_name",
                 "new_goal_target_amount",
@@ -806,12 +858,12 @@ if current_page == "Input":
                 with g_btn:
                     if st.button("Delete", key=f"del_goal_{idx}"):
                         st.session_state.goals.pop(idx)
-                        st.session_state.pop("analysis_result", None)
+                        invalidate_analysis()
                         st.rerun()
 
             if st.button("Clear All Goals"):
                 st.session_state.goals = []
-                st.session_state.pop("analysis_result", None)
+                invalidate_analysis()
                 st.rerun()
 
     analyze = st.button(
@@ -825,10 +877,10 @@ if current_page == "Input":
         if uploaded_file is not None:
             st.session_state.uploaded_file_bytes = uploaded_file.getvalue()
             st.session_state.uploaded_file_name = uploaded_file.name
+        invalidate_analysis()
         st.session_state.results_unlocked = True
         st.session_state._navigate_to_results = True
         st.session_state.run_analysis = True
-        st.session_state.pop("analysis_result", None)
         st.rerun()
 
 # ── Results page ──────────────────────────────────────────
@@ -949,6 +1001,9 @@ if current_page == "Results":
             "report_generation_seconds": report_generation_seconds,
             "report_missing": report_missing,
         }
+        # The sidebar was rendered before this result existed; rerun so Plan Chat
+        # appears in its page selector immediately after a successful analysis.
+        st.rerun()
 
     else:
         completed_result = st.session_state.get("analysis_result")
@@ -973,3 +1028,59 @@ if current_page == "Results":
                 completed_result["report_path"],
                 completed_result["report_generation_seconds"],
             )
+
+# ── Plan Chat page ──────────────────────────────────────────
+
+if current_page == "Plan Chat":
+    completed_result = st.session_state.get("analysis_result")
+    analysis = completed_result.get("financial_analysis") if completed_result else None
+
+    if analysis is None:
+        st.info("Complete an analysis from the Input page to unlock Plan Chat.")
+    else:
+        st.subheader("Plan Chat")
+        st.caption(
+            "Ask about this completed plan or explore a temporary monthly-savings scenario. "
+            "Scenarios never change your saved inputs or results."
+        )
+        st.markdown(
+            "Try: **What is my monthly surplus?** or **What if I want to save ₹5k more?**"
+        )
+
+        for message in st.session_state.chat_messages:
+            with st.chat_message(message["role"]):
+                st.markdown(message["content"])
+                if message.get("scenario"):
+                    render_savings_scenario(message["scenario"])
+
+        prompt = st.chat_input("Ask about your plan or a monthly savings scenario")
+        if prompt:
+            st.session_state.chat_messages.append({"role": "user", "content": prompt})
+            with st.chat_message("user"):
+                st.markdown(prompt)
+
+            with st.chat_message("assistant"):
+                try:
+                    with st.spinner("Checking your plan…"):
+                        response = ChatAgent(model=model).answer(
+                            question=prompt,
+                            analysis=analysis,
+                            history=st.session_state.chat_messages[:-1],
+                        )
+                    st.markdown(response.content)
+                    scenario_data = (
+                        response.scenario.model_dump(mode="json")
+                        if response.scenario is not None
+                        else None
+                    )
+                    if scenario_data:
+                        render_savings_scenario(scenario_data)
+                    st.session_state.chat_messages.append(
+                        {
+                            "role": "assistant",
+                            "content": response.content,
+                            "scenario": scenario_data,
+                        }
+                    )
+                except OllamaConnectionError as exc:
+                    st.error(str(exc))
