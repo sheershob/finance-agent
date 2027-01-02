@@ -16,6 +16,7 @@ from tools.debt_calculator import DebtCalculator
 from tools.goal_calculator import GoalCalculator
 
 from tools.financial_analyzer import FinancialAnalyzer
+from tools.what_if_calculator import WhatIfCalculator
 
 __all__ = [
     "CSVParser",
@@ -26,4 +27,5 @@ __all__ = [
     "DebtCalculator",
     "GoalCalculator",
     "FinancialAnalyzer",
+    "WhatIfCalculator",
 ]
