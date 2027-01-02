@@ -10,7 +10,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_core.tools import tool
 from pydantic import BaseModel, ValidationError
 
-from agents.llm import LLMManager, OllamaConnectionError
+from agents.llm import LLMConnectionError, LLMManager, LLMProvider
 from schemas.analysis import FinancialAnalysis
 from tools.what_if_calculator import (
     AdditionalMonthlySavingsInput,
@@ -36,8 +36,11 @@ class ChatAgent:
         model: str | None = None,
         chat_model: Any | None = None,
         calculator: WhatIfCalculator | None = None,
+        provider: LLMProvider = "ollama",
     ) -> None:
-        self.chat_model = chat_model or LLMManager(model=model).llm
+        self.chat_model = chat_model or LLMManager(
+            model=model, provider=provider
+        ).llm
         self.calculator = calculator or WhatIfCalculator()
 
     def answer(
@@ -51,8 +54,8 @@ class ChatAgent:
         try:
             bound_model = self.chat_model.bind_tools(tools)
         except Exception as exc:
-            raise OllamaConnectionError(
-                "The selected Ollama model could not enable Plan Chat tools. "
+            raise LLMConnectionError(
+                "The selected model could not enable Plan Chat tools. "
                 "Choose a tool-capable model and try again."
             ) from exc
 
@@ -65,8 +68,9 @@ class ChatAgent:
             try:
                 response = bound_model.invoke(messages)
             except Exception as exc:
-                raise OllamaConnectionError(
-                    "Plan Chat could not reach Ollama. Please try again in a moment."
+                raise LLMConnectionError(
+                    "Plan Chat could not reach the selected LLM provider. "
+                    "Please try again in a moment."
                 ) from exc
 
             if not isinstance(response, AIMessage):

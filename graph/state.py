@@ -50,6 +50,7 @@ class FinancialState(TypedDict, total=False):
 
     emergency_fund: Decimal
     llm_model: str
+    llm_provider: str
 
     # Agent-generated recommendations
     recommendations: list[str]

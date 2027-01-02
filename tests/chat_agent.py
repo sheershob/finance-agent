@@ -5,7 +5,7 @@ from langchain_core.messages import AIMessage
 
 from agents.chat_agent import ChatAgent
 from agents.llm import OllamaConnectionError
-from test_what_if_calculator import make_analysis
+from tests.what_if_calculator import make_analysis
 
 
 class FakeToolModel:

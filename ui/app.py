@@ -4,7 +4,10 @@ import json
 from decimal import Decimal
 
 from agents.chat_agent import ChatAgent
-from agents.llm import OllamaConnectionError
+from agents.llm import (
+    DEFAULT_OPENROUTER_MODEL,
+    LLMConnectionError,
+)
 from graph.workflow import build_workflow
 
 from tools.csv_parser import CSVParser
@@ -539,29 +542,42 @@ with st.sidebar:
 
     st.header("Configuration")
 
-    model_options = {
-        "☁ ": [
-            "gemma4:31b-cloud",
-            "gpt-oss:20b-cloud",
-            "nemotron-3-nano:30b-cloud",
-        ],
-        "🔒 Local": [
-            "llama3.1:8b",
-            "llama3.2:1b",
-            "gemma2:2b",
-            "qwen3.5:2b",
-        ],
-    }
-    labeled_models = {
-        f"{group}: {model_name}": model_name
-        for group, model_names in model_options.items()
-        for model_name in model_names
-    }
-    selected_model = st.selectbox(
-        "Choose Ollama LLM Model",
-        options=list(labeled_models),
+    provider_label = st.selectbox(
+        "Choose LLM Provider",
+        options=["OpenRouter", "Ollama"],
     )
-    model = labeled_models[selected_model]
+    if provider_label == "OpenRouter":
+        provider = "openrouter"
+        model = st.text_input(
+            "OpenRouter model",
+            value=DEFAULT_OPENROUTER_MODEL,
+            help="Use an OpenRouter model ID, for example openai/gpt-4o-mini.",
+        ).strip()
+    else:
+        provider = "ollama"
+        model_options = {
+            "☁ ": [
+                "gemma4:31b-cloud",
+                "gpt-oss:20b-cloud",
+                "nemotron-3-nano:30b-cloud",
+            ],
+            "🔒 Local": [
+                "llama3.1:8b",
+                "llama3.2:1b",
+                "gemma2:2b",
+                "qwen3.5:2b",
+            ],
+        }
+        labeled_models = {
+            f"{group}: {model_name}": model_name
+            for group, model_names in model_options.items()
+            for model_name in model_names
+        }
+        selected_model = st.selectbox(
+            "Choose Ollama LLM Model",
+            options=list(labeled_models),
+        )
+        model = labeled_models[selected_model]
 
     st.divider()
     st.subheader("Page")
@@ -928,6 +944,7 @@ if current_page == "Results":
                     "debts": st.session_state.get("debts", []),
                     "errors": [],
                     "llm_model": model,
+                    "llm_provider": provider,
                 }
 
                 print("[4/6] Starting LangGraph…", flush=True)
@@ -986,10 +1003,10 @@ if current_page == "Results":
                 show_pipeline(pipeline_ph, completed=6, active=-1)
                 print("[6/6] Complete", flush=True)
 
-        except OllamaConnectionError as exc:
+        except LLMConnectionError as exc:
             show_pipeline(pipeline_ph, completed=4, active=4, error=True)
             st.error(str(exc))
-            print(f"[LLM] Ollama connection error handled in UI: {exc}", flush=True)
+            print(f"[LLM] Provider connection error handled in UI: {exc}", flush=True)
             st.stop()
 
         st.session_state.analysis_result = {
@@ -1062,7 +1079,7 @@ if current_page == "Plan Chat":
             with st.chat_message("assistant"):
                 try:
                     with st.spinner("Checking your plan…"):
-                        response = ChatAgent(model=model).answer(
+                        response = ChatAgent(model=model, provider=provider).answer(
                             question=prompt,
                             analysis=analysis,
                             history=st.session_state.chat_messages[:-1],
@@ -1082,5 +1099,5 @@ if current_page == "Plan Chat":
                             "scenario": scenario_data,
                         }
                     )
-                except OllamaConnectionError as exc:
+                except LLMConnectionError as exc:
                     st.error(str(exc))
