@@ -1,35 +1,50 @@
-"""
-Centralized Ollama LLM configuration.
-All agents should obtain their LLM instance
-through this module instead of creating
-their own model.
-"""
+"""Centralized LLM configuration for all agents."""
 
 from __future__ import annotations
 
 import os
 import time
+from pathlib import Path
+from typing import Literal
 
+from dotenv import load_dotenv
+from langchain_openai import ChatOpenAI
 from langchain_ollama import ChatOllama
 from langchain_core.messages import BaseMessage
 
-DEFAULT_MODEL = os.getenv("OLLAMA_MODEL","gemma4:31b-cloud ")
+LLMProvider = Literal["ollama", "openrouter"]
+
+PROJECT_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+
+
+def _load_project_environment() -> None:
+    load_dotenv(PROJECT_ENV_FILE, override=False)
+
+
+_load_project_environment()
+
+DEFAULT_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:31b-cloud ")
 DEFAULT_BASE_URL = os.getenv("OLLAMA_BASE_URL","http://localhost:11434")
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini")
 DEFAULT_TEMPERATURE = float(os.getenv("OLLAMA_TEMPERATURE","0.0"))
 DEFAULT_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "60"))
 MAX_RETRIES = 2
 RETRY_DELAY_SECONDS = 1.0
 
 
-class OllamaConnectionError(RuntimeError):
-    """Raised when Ollama is unreachable or fails repeatedly."""
+class LLMConnectionError(RuntimeError):
+    """Raised when the selected LLM provider is unavailable or misconfigured."""
 
 
-def _format_ollama_error(exc: Exception) -> str:
-    base_url = DEFAULT_BASE_URL
+OllamaConnectionError = LLMConnectionError
+
+
+def _format_llm_error(provider: LLMProvider) -> str:
+    provider_name = "OpenRouter" if provider == "openrouter" else "Ollama"
     return (
-        "Ollama is currently unavailable. "
-        "If the service is running, try again in a moment."
+        f"{provider_name} is currently unavailable. "
+        "Check your provider configuration and try again."
     )
 
 
@@ -37,26 +52,48 @@ def get_llm(
     model: str | None = None,
     temperature: float | None = None,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    provider: LLMProvider = "ollama",
 ):
     """
-    Return a configured ChatOllama instance.
+    Return a configured chat model for the selected provider.
     """
 
+    selected_model = model or (
+        DEFAULT_OPENROUTER_MODEL if provider == "openrouter" else DEFAULT_MODEL
+    )
+    selected_temperature = (
+        DEFAULT_TEMPERATURE if temperature is None else temperature
+    )
+
+    if provider == "openrouter":
+        api_key = os.getenv("OPENROUTER_API_KEY")
+        if not api_key:
+            raise LLMConnectionError(
+                "OpenRouter API key is missing. Set the OPENROUTER_API_KEY "
+                "environment variable to use OpenRouter."
+            )
+        return ChatOpenAI(
+            model=selected_model,
+            base_url=OPENROUTER_BASE_URL,
+            api_key=api_key,
+            temperature=selected_temperature,
+            timeout=timeout_seconds,
+        )
+
+    if provider != "ollama":
+        raise ValueError(f"Unsupported LLM provider: {provider}")
+
     return ChatOllama(
-        model=model or DEFAULT_MODEL,
+        model=selected_model,
         base_url=DEFAULT_BASE_URL,
-        temperature=(
-            DEFAULT_TEMPERATURE
-            if temperature is None
-            else temperature
-        ),
+        temperature=selected_temperature,
         client_kwargs={"timeout": timeout_seconds},
         num_gpu=-1,
     )
 
 class LLMManager:
     """
-    Convenience wrapper around ChatOllama.
+    Convenience wrapper around the selected chat model.
 
     Every LLM agent can share the same
     instance of this class.
@@ -68,12 +105,18 @@ class LLMManager:
         temperature: float | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         max_retries: int = MAX_RETRIES,
+        provider: LLMProvider = "ollama",
     ):
 
+        self.provider = provider
+        self._model_name = model or (
+            DEFAULT_OPENROUTER_MODEL if provider == "openrouter" else DEFAULT_MODEL
+        )
         self.llm = get_llm(
-            model=model,
+            model=self._model_name,
             temperature=temperature,
             timeout_seconds=timeout_seconds,
+            provider=provider,
         )
         self.max_retries = max_retries
 
@@ -128,7 +171,9 @@ class LLMManager:
 
                 if retries_remaining == 0:
                     print("[LLM] No retries remaining.", flush=True)
-                    raise OllamaConnectionError(_format_ollama_error(exc)) from exc
+                    raise LLMConnectionError(
+                        _format_llm_error(self.provider)
+                    ) from exc
 
                 delay = RETRY_DELAY_SECONDS * (attempt + 1)
                 print(
@@ -138,8 +183,8 @@ class LLMManager:
                 )
                 time.sleep(delay)
 
-        raise OllamaConnectionError(
-            "Ollama is currently unavailable. Please check that the Ollama service is running and try again."
+        raise LLMConnectionError(
+            _format_llm_error(self.provider)
         )
 
     async def ainvoke(self, prompt: str | list[BaseMessage]) -> str:
@@ -169,7 +214,7 @@ class LLMManager:
 
     @property
     def model_name(self) -> str:
-        return self.llm.model
+        return self._model_name
 
     def __repr__(self):
 

@@ -5,7 +5,7 @@ LLM-powered financial recommendation agent.
 from __future__ import annotations
 import time
 
-from agents.llm import LLMManager
+from agents.llm import LLMManager, LLMProvider
 from prompts.recommendation_agent import build_recommendation_prompt
 from schemas.analysis import FinancialAnalysis
 
@@ -15,12 +15,18 @@ class RecommendationAgent:
     Generates personalized financial recommendations using an Ollama LLM.
     """
 
-    def __init__(self, model: str | None = None, temperature: float = 0.0):
+    def __init__(
+        self,
+        model: str | None = None,
+        temperature: float = 0.0,
+        provider: LLMProvider = "ollama",
+    ):
 
 
         self.llm = LLMManager(
             model=model,
             temperature=temperature,
+            provider=provider,
         )
         self.last_generation_seconds: float | None = None
 

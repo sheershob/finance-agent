@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import time
 
-from agents.llm import LLMManager
+from agents.llm import LLMManager, LLMProvider
 from prompts.report import build_report_prompt
 from schemas.analysis import FinancialAnalysis
 
@@ -16,12 +16,18 @@ class ReportAgent:
     Generates a comprehensive financial report
     """
 
-    def __init__(self, model: str | None = None, temperature: float = 0.0):
+    def __init__(
+        self,
+        model: str | None = None,
+        temperature: float = 0.0,
+        provider: LLMProvider = "ollama",
+    ):
 
 
         self.llm = LLMManager(
             model=model,
             temperature=temperature,
+            provider=provider,
         )
         self.last_generation_seconds: float | None = None
 

@@ -87,7 +87,10 @@ def generate_recommendations(state: FinancialState) -> FinancialState:
             "current_step": "recommendations_skipped",
         }
 
-    recommendation_agent = RecommendationAgent(model=state.get("llm_model"))
+    recommendation_agent = RecommendationAgent(
+        model=state.get("llm_model"),
+        provider=state.get("llm_provider", "ollama"),
+    )
     recommendations = recommendation_agent.generate(
         state["financial_analysis"]
     )
@@ -113,7 +116,10 @@ def generate_report(state: FinancialState) -> FinancialState:
             "current_step": "report_skipped",
         }
 
-    report_agent = ReportAgent(model=state.get("llm_model"))
+    report_agent = ReportAgent(
+        model=state.get("llm_model"),
+        provider=state.get("llm_provider", "ollama"),
+    )
     report = report_agent.generate(
         state["financial_analysis"]
     )
